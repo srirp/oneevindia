@@ -403,72 +403,97 @@ update frequency and documented in the UI.
 
 ------------------------------------------------------------------------
 
-## 10. Proposed technical architecture
+## 10. Proposed technical architecture & deployment strategy
 
 A practical initial stack:
 
   -----------------------------------------------------------------------
-  Component               Suggested technology    Notes
+  Component               Suggested technology    Target Host
   ----------------------- ----------------------- -----------------------
-  Frontend                Next.js / React with    Responsive website
+  Frontend                Next.js / React with    Cloudflare Pages
                           TypeScript              
 
-  Backend                 Python + FastAPI        API and ingestion
-                                                  services
+  Backend                 Python + FastAPI        Render (Free Web Service)
 
-  Database                PostgreSQL + PostGIS    Geospatial station
-                                                  queries
+  Database                PostgreSQL + PostGIS    Managed Free-Tier DB Provider
+                                                  (e.g. Neon, Aiven, Supabase)
 
-  Map                     Evaluate Google Maps,   Compare cost, coverage,
-                          MapLibre, or another    terms, and usage limits
-                          provider                
+  Map                     MapLibre GL JS /        Free MapLibre tiles /
+                          OpenStreetMap           OpenStreetMap
 
   Background ingestion    Scheduled jobs / worker Import and refresh
-                                                  source data
+                          (Python scripts)        source data
 
-  Hosting                 Free or low-cost        Verify current
-                          web/API hosting         free-tier limits
-                          initially               
-
-  Database hosting        Managed PostgreSQL with Check storage and
-                          PostGIS support         connection limits
-
-  Authentication          Not required for public Add only for
-                          browsing initially      user-submitted reports
-
-  Monitoring              Basic logs and health   Add alerting as
-                          checks                  integrations grow
+  Version Control         Git + GitHub            GitHub
   -----------------------------------------------------------------------
 
-Suggested high-level architecture:
+Suggested high-level deployment architecture:
 
 ``` text
-                 ONE EV INDIA WEBSITE
-                 (Next.js / React)
-                         |
-                    HTTPS / API
-                         |
-                  FASTAPI BACKEND
-                         |
-          +--------------+--------------+
-          |              |              |
-      Station API    Vehicle API    User Reports
-          |              |              |
-          +--------------+--------------+
-                         |
-                 POSTGRESQL + POSTGIS
-                         |
-              DATA INGESTION / NORMALISER
-                         |
-        +----------------+------------------+
-        |                |                  |
-     BEE data       CPO / OCPI APIs    Licensed datasets
-        |                |                  |
-        +----------------+------------------+
+                 EV OWNERS
+                     |
+                     v
+             ONE EV INDIA WEBSITE
+              (Next.js / React)
+                     |
+              CLOUDFLARE PAGES
+                     |
+               HTTPS / API
+                     |
+               FASTAPI BACKEND
+                     |
+                  RENDER
+                     |
+                     v
+            POSTGRESQL + POSTGIS
+          (Managed Free-Tier DB)
+                     |
+             EV CHARGING DATABASE
+                     |
+     +---------------+---------------+
+     |               |               |
+  BEE DATA       CPO APIs      OTHER SOURCES
 ```
 
 Design ingestion as separate adapters so a source can be added or
 removed without rewriting the application.
+
+### 10.1 Free hosting platform evaluation & initial ₹0 deployment
+
+To validate the product without upfront server costs, we can leverage free hosting tiers across specialized platforms:
+
+- **Cloudflare Pages (Frontend)**: Hosts static/Next.js frontend assets. Unlimited bandwidth, 500 builds/month on free plan, custom domain support with free SSL.
+- **Render (Backend)**: Hosts Python FastAPI application. Supports HTTP APIs. *Note limitation*: Free web services sleep after 15 minutes of inactivity (~1 min cold start wake time).
+- **Managed PostgreSQL + PostGIS (Database)**: Use a free-tier cloud database provider supporting PostGIS extensions (e.g. Neon, Aiven, Supabase). *Warning*: Do not use Render's built-in free PostgreSQL instance for permanent datasets, as free Render PostgreSQL databases expire after 30 days.
+- **MapLibre / OpenStreetMap**: Avoid heavy Google Maps API charges during discovery by using MapLibre with open map tiles.
+
+#### Platform Comparison Matrix
+
+| Platform | Recommended Host For | Free Option | Key Considerations / Limitations |
+|---|---|---|---|
+| **Cloudflare Pages** | Next.js Frontend | Yes | Highly reliable, fast global CDN, custom domain support. Recommended for Frontend. |
+| **Render** | Python FastAPI Backend | Yes | Free backend sleeps after 15 mins inactivity (~60s wake time). Free DB expires in 30 days (avoid for DB). |
+| **Vercel** | Next.js Frontend | Yes (Hobby) | Great developer experience, but Hobby plan is strictly restricted to non-commercial use. |
+| **Netlify / GitHub Pages** | Alternative Frontend | Yes | Good alternatives for static/frontend hosting. |
+
+#### Zero-Cost Infrastructure Breakdown
+
+| Item | Initial Cost |
+|---|---|
+| Frontend Hosting (Cloudflare Pages) | ₹0 |
+| Backend Hosting (Render) | ₹0 |
+| Database (Managed PostgreSQL + PostGIS Free Tier) | ₹0 |
+| Source Control (GitHub) | ₹0 |
+| Hosting SSL / TLS | ₹0 |
+| Map Tiles (MapLibre / OpenStreetMap) | ₹0 |
+| **Total Initial Deployment Cost** | **₹0** |
+
+#### Domain Name Strategy
+- **Initial Development / Testing**: Use the free platform subdomain (e.g., `oneevindia.pages.dev`).
+- **Future Commercial Launch**: Register a custom domain (e.g., `oneevindia.in`, `voltway.in`, `evsetu.in`).
+
+#### Crucial Data Architecture Rule
+Since the national EV charging directory will contain 30,000+ station records, **never hardcode or bundle all station records directly into the static frontend bundle**. Maintain the master database separately and serve queries dynamically via FastAPI endpoints (`/api/v1/stations/nearby`, etc.) to keep initial page load small and fast.
 
 ------------------------------------------------------------------------
 
