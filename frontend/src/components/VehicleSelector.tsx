@@ -9,87 +9,62 @@ interface VehicleSelectorProps {
 }
 
 export default function VehicleSelector({ vehicles, selectedVehicleId, onSelect }: VehicleSelectorProps) {
-  const groupedVehicles = vehicles.reduce((acc, vehicle) => {
-    const key = `${vehicle.manufacturer} ${vehicle.model}`;
-    if (!acc[key]) {
-      acc[key] = [];
-    }
-    acc[key].push(vehicle);
+  const label = (v: Vehicle) =>
+    `${v.manufacturer} ${v.model}${v.variant ? ` ${v.variant}` : ''}${v.model_year ? ` (${v.model_year})` : ''}`;
+
+  const selected = vehicles.find((v) => v.id === selectedVehicleId);
+
+  const grouped = vehicles.reduce((acc, v) => {
+    (acc[v.manufacturer] ||= []).push(v);
     return acc;
-  }, {} as Record<string, typeof vehicles>);
+  }, {} as Record<string, Vehicle[]>);
 
   return (
-    <div className="space-y-3 p-4 bg-gray-50 rounded-lg border border-gray-200">
+    <div className="space-y-3 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50 p-4 ring-1 ring-emerald-100">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-gray-900">Your Vehicle</h2>
+        <h2 className="text-base font-semibold text-slate-900">Your vehicle</h2>
         {selectedVehicleId && (
-          <button
-            onClick={() => onSelect(null)}
-            className="text-sm text-primary-600 hover:text-primary-700 font-medium"
-          >
+          <button onClick={() => onSelect(null)} className="text-xs font-medium text-emerald-700 hover:text-emerald-800">
             Clear
           </button>
         )}
       </div>
 
-      <p className="text-sm text-gray-600">
-        Select your EV to see compatible charging stations
-      </p>
-
       {vehicles.length === 0 ? (
-        <div className="text-center py-4 text-gray-500">
-          <p className="text-sm">No vehicle data available</p>
-          <p className="text-xs mt-1">Add vehicles via API to enable compatibility matching</p>
-        </div>
+        <p className="text-sm text-slate-500">No vehicle data available.</p>
       ) : (
-        <div className="space-y-2 max-h-60 overflow-y-auto">
-          {Object.entries(groupedVehicles).map(([modelKey, variants]) => (
-            <div key={modelKey} className="space-y-1">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wide px-1">
-                {modelKey}
-              </p>
-              {variants.map((vehicle) => (
-                <button
-                  key={vehicle.id}
-                  onClick={() => onSelect(vehicle.id)}
-                  className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-all ${
-                    selectedVehicleId === vehicle.id
-                      ? 'bg-primary-100 text-primary-900 border border-primary-300'
-                      : 'text-gray-700 hover:bg-gray-100'
-                  }`}
-                >
-                  <div className="font-medium">
-                    {vehicle.variant ? `${vehicle.variant}` : 'Standard'}
-                    {vehicle.model_year && ` (${vehicle.model_year})`}
-                  </div>
-                  <div className="text-xs text-gray-500 mt-0.5 flex gap-3">
-                    {vehicle.ac_connector && (
-                      <span className="flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
-                        AC: {vehicle.ac_connector} {vehicle.ac_max_power_kw ? `@ ${vehicle.ac_max_power_kw}kW` : ''}
-                      </span>
-                    )}
-                    {vehicle.dc_connector && (
-                      <span className="flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-red-500"></span>
-                        DC: {vehicle.dc_connector} {vehicle.dc_max_power_kw ? `@ ${vehicle.dc_max_power_kw}kW` : ''}
-                      </span>
-                    )}
-                  </div>
-                </button>
+        <select
+          value={selectedVehicleId ?? ''}
+          onChange={(e) => onSelect(e.target.value ? Number(e.target.value) : null)}
+          className="w-full rounded-xl border border-emerald-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+        >
+          <option value="">Select your EV…</option>
+          {Object.entries(grouped).map(([maker, list]) => (
+            <optgroup key={maker} label={maker}>
+              {list.map((v) => (
+                <option key={v.id} value={v.id}>{label(v)}</option>
               ))}
-            </div>
+            </optgroup>
           ))}
-        </div>
+        </select>
       )}
 
-      {selectedVehicleId && (
-        <div className="mt-3 p-3 bg-primary-50 rounded-lg border border-primary-200">
-          <p className="text-sm text-primary-800">
-            <strong>Compatibility filtering active</strong> - Only stations matching your vehicle's
-            connector types and power requirements will be shown.
-          </p>
+      {selected ? (
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          {selected.ac_connector && (
+            <span className="rounded-md bg-blue-100 px-2 py-0.5 font-medium text-blue-700">
+              AC {selected.ac_connector}{selected.ac_max_power_kw ? ` · ${selected.ac_max_power_kw} kW` : ''}
+            </span>
+          )}
+          {selected.dc_connector && (
+            <span className="rounded-md bg-rose-100 px-2 py-0.5 font-medium text-rose-700">
+              DC {selected.dc_connector}{selected.dc_max_power_kw ? ` · ${selected.dc_max_power_kw} kW` : ''}
+            </span>
+          )}
+          <span className="w-full text-slate-500">Showing only stations that fit your vehicle.</span>
         </div>
+      ) : (
+        <p className="text-xs text-slate-500">Pick your EV to see only compatible chargers.</p>
       )}
     </div>
   );

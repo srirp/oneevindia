@@ -33,7 +33,7 @@ from app.utils.connector_normalizer import (
 # Community Dataset Configuration
 COMMUNITY_SOURCE_NAME = "Community India EV Charging Dataset (GitHub)"
 COMMUNITY_SOURCE_URL = "https://github.com/reclaimchennai/india-ev-charging-dataset"
-COMMUNITY_DATA_URL = "https://raw.githubusercontent.com/reclaimchennai/india-ev-charging-dataset/main/data/india_ev_charging_stations.csv"
+COMMUNITY_DATA_URL = "https://raw.githubusercontent.com/reclaimchennai/india-ev-charging-dataset/main/data/charging_stations.csv"
 
 
 def get_or_create_data_source(db: Session) -> DataSource:
@@ -140,6 +140,31 @@ def parse_connector_count(count_val):
         return 1
 
 
+import re
+
+
+def parse_connectors_field(value, default_power=None):
+    """Parse 'CCS2@60kW; Type2@7kW; Type2x2' into [(type, power_kw), ...]."""
+    if value is None or pd.isna(value) or not str(value).strip():
+        return []
+    specs = []
+    for part in str(value).split(';'):
+        part = part.strip()
+        if not part:
+            continue
+        count = 1
+        m = re.match(r'^(.*?)x(\d+)$', part)
+        if m:
+            part, count = m.group(1).strip(), int(m.group(2))
+        power = default_power
+        if '@' in part:
+            part, p = part.split('@', 1)
+            pm = re.search(r'[\d.]+', p)
+            power = float(pm.group()) if pm else default_power
+        specs.extend([(part.strip() or "Unknown", power)] * min(count, 20))
+    return specs
+
+
 def ingest_community_csv(file_path: str = None, url: str = None):
     """Main ingestion function for community dataset."""
     print(f"Starting Community dataset ingestion...")
@@ -188,6 +213,7 @@ def ingest_community_csv(file_path: str = None, url: str = None):
             'charger_type': 'connector_type',
             'power_kw': 'power_kw',
             'power': 'power_kw',
+            'max_power_kw': 'power_kw',
             'capacity_kw': 'power_kw',
             'connector_count': 'connector_count',
             'num_connectors': 'connector_count',
@@ -281,13 +307,12 @@ def ingest_community_csv(file_path: str = None, url: str = None):
                         pass
 
                 # Handle connectors
-                connector_type_raw = str(row.get('connector_type', '')).strip() if pd.notna(row.get('connector_type')) else "Unknown"
+                # Dataset format: "CCS2@60kW; Type2@7kW; Type2x2" (type[@power][xCount])
                 power_kw = parse_power_kw(row.get('power_kw'))
-                connector_count = parse_connector_count(row.get('connector_count'))
-
-                # Normalize connector type
-                normalised_connector = normalize_connector_type(connector_type_raw)
-                power_type = get_connector_power_type(normalised_connector)
+                connector_specs = parse_connectors_field(row.get('connectors'), power_kw)
+                if not connector_specs:
+                    raw = str(row.get('connector_type', '')).strip() if pd.notna(row.get('connector_type')) else "Unknown"
+                    connector_specs = [(raw, power_kw)] * parse_connector_count(row.get('connector_count'))
 
                 # Create or update EVSE
                 if not station.evses:
@@ -307,16 +332,16 @@ def ingest_community_csv(file_path: str = None, url: str = None):
                     db.flush()
 
                 # Create connectors
-                for i in range(connector_count):
-                    connector = Connector(
+                for raw_type, spec_power in connector_specs:
+                    normalised = normalize_connector_type(raw_type)
+                    db.add(Connector(
                         evse_id=evse.id,
-                        source_connector_type=connector_type_raw,
-                        normalised_connector_type=normalised_connector,
-                        power_type=power_type,
-                        max_electric_power_kw=power_kw,
+                        source_connector_type=raw_type,
+                        normalised_connector_type=normalised,
+                        power_type=get_connector_power_type(normalised),
+                        max_electric_power_kw=spec_power,
                         status="UNKNOWN"
-                    )
-                    db.add(connector)
+                    ))
 
                 # Commit per row so a failing row's rollback can't discard earlier rows
                 db.commit()

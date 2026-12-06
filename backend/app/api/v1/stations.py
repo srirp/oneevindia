@@ -30,6 +30,7 @@ def search_stations(
     vehicle: Optional[Vehicle] = None,
     limit: int = 50,
     offset: int = 0,
+    available_only: bool = False,
 ) -> List[StationResponse]:
     """Shared station search used by /stations and /vehicles/{id}/compatible-stations."""
     query = db.query(Station).options(
@@ -67,6 +68,13 @@ def search_stations(
         query = query.filter(Station.state.ilike(f"%{state}%"))
     if operator_id:
         query = query.filter(Station.operator_id == operator_id)
+    if available_only:
+        # Hide stations known to be broken/unavailable; unknown status stays visible.
+        query = query.filter(
+            Station.data_quality_status.notin_(
+                ["REPORTED_UNAVAILABLE", "COMMUNITY_REPORTED_ISSUE", "STALE_DATA"]
+            )
+        )
 
     # Connector-level filters, combined into one subquery (no row multiplication,
     # no DISTINCT needed, so ORDER BY distance works).
@@ -114,6 +122,7 @@ def get_stations(
     vehicle_id: Optional[int] = Query(None),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    available_only: bool = Query(False),
     db: Session = Depends(get_db),
 ):
     """
@@ -132,6 +141,7 @@ def get_stations(
     return search_stations(
         db, lat, lon, radius_km, city, state, operator_id,
         connector_type, power_type, min_power_kw, vehicle, limit, offset,
+        available_only,
     )
 
 

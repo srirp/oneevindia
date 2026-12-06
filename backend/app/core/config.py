@@ -20,6 +20,9 @@ class Settings(BaseSettings):
         "http://localhost:8000",
         "https://oneevindia.pages.dev",
     ]
+    # Extra origins, comma-separated (e.g. a custom domain). Set on the host as
+    # EXTRA_CORS_ORIGINS=https://oneevindia.in,https://www.oneevindia.in
+    EXTRA_CORS_ORIGINS: str = ""
 
     # Data Freshness Thresholds (in hours)
     LIVE_VERIFIED_THRESHOLD_HOURS: int = 1
@@ -34,3 +37,6 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+settings.BACKEND_CORS_ORIGINS = settings.BACKEND_CORS_ORIGINS + [
+    o.strip().rstrip("/") for o in settings.EXTRA_CORS_ORIGINS.split(",") if o.strip()
+]

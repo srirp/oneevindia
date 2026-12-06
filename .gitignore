@@ -10,7 +10,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+/lib/
+/backend/lib/
 lib64/
 parts/
 sdist/
@@ -71,3 +72,7 @@ htmlcov/
 # Misc
 *.pem
 .cache
+
+# Next.js build artifacts
+*.tsbuildinfo
+next-env.d.ts

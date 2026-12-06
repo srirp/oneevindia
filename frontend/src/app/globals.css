@@ -35,38 +35,42 @@ body {
 
 .maplibregl-popup-content {
   padding: 0;
-  border-radius: 8px;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+  border-radius: 16px;
+  box-shadow: 0 20px 40px -12px rgba(15, 23, 42, 0.25);
 }
 
 .maplibregl-popup-close-button {
-  padding: 8px 12px;
+  padding: 6px 10px;
   font-size: 18px;
-  color: #6b7280;
+  color: #94a3b8;
+  border-radius: 0 16px 0 8px;
 }
 
 .maplibregl-popup-close-button:hover {
-  color: #111827;
-  background: #f3f4f6;
+  color: #0f172a;
+  background: #f1f5f9;
+}
+
+/* Hide the default bottom-right control group's heavy look */
+.maplibregl-ctrl-group {
+  border-radius: 12px !important;
+  box-shadow: 0 10px 15px -3px rgba(15, 23, 42, 0.1) !important;
+  border: 1px solid rgba(15, 23, 42, 0.05);
 }
 
 /* Custom scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  border-radius: 999px;
 }
 
 /* Map container */
@@ -75,25 +79,25 @@ body {
   height: 100%;
 }
 
-/* Station marker styles */
-.station-marker {
-  background: none;
-  border: none;
-  cursor: pointer;
+/* "You are here" dot */
+.user-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #2563eb;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.5);
+  animation: user-pulse 2s infinite;
 }
 
-.station-marker.dc-fast {
-  filter: drop-shadow(0 2px 4px rgba(220, 38, 38, 0.3));
+@keyframes user-pulse {
+  70% { box-shadow: 0 0 0 14px rgba(37, 99, 235, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
 }
 
-.station-marker.ac-slow {
-  filter: drop-shadow(0 2px 4px rgba(37, 99, 235, 0.3));
-}
-
-.station-marker.mixed {
-  filter: drop-shadow(0 2px 4px rgba(124, 58, 237, 0.3));
-}
-
-.station-marker.unknown {
-  filter: drop-shadow(0 2px 4px rgba(107, 114, 128, 0.3));
+/* Phones: pinch-zoom replaces the +/- buttons, and the bottom sheet needs the space */
+@media (max-width: 1279px) {
+  .maplibregl-ctrl-bottom-right {
+    display: none;
+  }
 }
