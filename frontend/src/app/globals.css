@@ -2,8 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-@import 'maplibre-gl/dist/maplibre-gl.css';
-
 :root {
   --foreground-rgb: 17, 24, 39;
   --background-start-rgb: 249, 250, 251;

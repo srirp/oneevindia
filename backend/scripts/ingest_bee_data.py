@@ -15,7 +15,6 @@ Data is typically available as CSV/Excel. The script handles:
 
 import os
 import sys
-import requests
 import pandas as pd
 from datetime import datetime
 from sqlalchemy.orm import Session
@@ -281,7 +280,7 @@ def ingest_bee_excel(file_path: str):
                 if not station.evses:
                     evse = EVSE(
                         station=station,
-                        operator_evse_id=f"{station.id}_EVSE1",
+                        operator_evse_id=f"{source_record_id}_EVSE1",
                         max_power_kw=power_kw,
                         status="UNKNOWN"
                     )
@@ -290,6 +289,9 @@ def ingest_bee_excel(file_path: str):
                 else:
                     evse = station.evses[0]
                     evse.max_power_kw = power_kw
+                    # Replace connectors so re-running the ingest doesn't duplicate them
+                    evse.connectors.clear()
+                    db.flush()
 
                 # Create connectors
                 for i in range(connector_count):
@@ -303,10 +305,11 @@ def ingest_bee_excel(file_path: str):
                     )
                     db.add(connector)
 
-                # Commit every 100 stations
-                if (stats['stations_created'] + stats['stations_updated']) % 100 == 0:
-                    db.commit()
-                    print(f"Processed {stats['stations_created'] + stats['stations_updated']} stations...")
+                # Commit per row so a failing row's rollback can't discard earlier rows
+                db.commit()
+                processed = stats['stations_created'] + stats['stations_updated']
+                if processed % 100 == 0:
+                    print(f"Processed {processed} stations...")
 
             except Exception as e:
                 stats['errors'] += 1

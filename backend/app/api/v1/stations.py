@@ -1,24 +1,109 @@
+import math
 from typing import List, Optional
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func, or_, and_
+from sqlalchemy import func, or_, and_, cast
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from geoalchemy2.functions import ST_DWithin, ST_MakePoint, ST_SetSRID
-from geoalchemy2 import Geometry
+from geoalchemy2 import Geography
 from app.core.database import get_db
 from app.models.station import Station
 from app.models.evse import EVSE
 from app.models.connector import Connector
 from app.models.vehicle import Vehicle
 from app.models.operator import Operator
-from app.schemas.station import StationResponse, StationFilterParams
+from app.schemas.station import StationResponse
 
 router = APIRouter()
 
 
+def search_stations(
+    db: Session,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+    radius_km: float = 10.0,
+    city: Optional[str] = None,
+    state: Optional[str] = None,
+    operator_id: Optional[int] = None,
+    connector_type: Optional[str] = None,
+    power_type: Optional[str] = None,
+    min_power_kw: Optional[float] = None,
+    vehicle: Optional[Vehicle] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> List[StationResponse]:
+    """Shared station search used by /stations and /vehicles/{id}/compatible-stations."""
+    query = db.query(Station).options(
+        joinedload(Station.operator),
+        joinedload(Station.evses).joinedload(EVSE.connectors)
+    )
+
+    order_by = [Station.id]
+
+    # Geographic search using PostGIS
+    if lat is not None and lon is not None:
+        # Cheap, index-friendly bounding-box prefilter on plain lat/lon columns
+        lat_delta = radius_km / 111.0
+        lon_delta = radius_km / (111.0 * max(math.cos(math.radians(lat)), 0.01))
+        query = query.filter(
+            Station.latitude.between(lat - lat_delta, lat + lat_delta),
+            Station.longitude.between(lon - lon_delta, lon + lon_delta),
+        )
+        # Exact distance filter. geometry(4326) distances are in degrees, so cast to
+        # geography to get metres.
+        point = ST_SetSRID(ST_MakePoint(lon, lat), 4326)
+        query = query.filter(
+            ST_DWithin(
+                cast(Station.geom, Geography),
+                cast(point, Geography),
+                radius_km * 1000,
+            )
+        )
+        order_by = [func.ST_Distance(cast(Station.geom, Geography), cast(point, Geography)), Station.id]
+
+    # Text-based location filters
+    if city:
+        query = query.filter(Station.city.ilike(f"%{city}%"))
+    if state:
+        query = query.filter(Station.state.ilike(f"%{state}%"))
+    if operator_id:
+        query = query.filter(Station.operator_id == operator_id)
+
+    # Connector-level filters, combined into one subquery (no row multiplication,
+    # no DISTINCT needed, so ORDER BY distance works).
+    connector_conditions = []
+    if connector_type:
+        connector_conditions.append(
+            Connector.normalised_connector_type.ilike(f"%{connector_type}%")
+        )
+    if power_type:
+        connector_conditions.append(Connector.power_type.ilike(power_type))
+    if min_power_kw is not None:
+        connector_conditions.append(Connector.max_electric_power_kw >= min_power_kw)
+
+    if vehicle:
+        vehicle_conditions = build_vehicle_connector_conditions(vehicle)
+        if vehicle_conditions:
+            connector_conditions.append(or_(*vehicle_conditions))
+        else:
+            # Vehicle has no usable charging spec: nothing can be compatible
+            return []
+
+    if connector_conditions:
+        matching = (
+            db.query(EVSE.station_id)
+            .join(Connector, Connector.evse_id == EVSE.id)
+            .filter(and_(*connector_conditions))
+        )
+        query = query.filter(Station.id.in_(matching.scalar_subquery()))
+
+    stations = query.order_by(*order_by).offset(offset).limit(limit).all()
+    return [station_to_response(s, vehicle) for s in stations]
+
+
 @router.get("/stations", response_model=List[StationResponse])
 def get_stations(
-    lat: Optional[float] = Query(None),
-    lon: Optional[float] = Query(None),
+    lat: Optional[float] = Query(None, ge=-90, le=90),
+    lon: Optional[float] = Query(None, ge=-180, le=180),
     radius_km: float = Query(10.0, ge=0.1, le=500.0),
     city: Optional[str] = Query(None),
     state: Optional[str] = Query(None),
@@ -34,75 +119,20 @@ def get_stations(
     """
     Get charging stations with optional filters and geographic search.
 
-    - Use `lat`, `lon`, `radius_km` for nearby search (PostGIS required)
+    - Use `lat`, `lon`, `radius_km` for nearby search (nearest first)
     - Use `city` or `state` for text-based search
     - Use `vehicle_id` to filter by vehicle compatibility
-
-    Note: `vehicle_id` narrows results to stations that have a connector of
-    one of the vehicle's types. Individual connectors that are underpowered
-    for the vehicle are still returned but flagged via `is_compatible`.
     """
-    query = db.query(Station).options(
-        joinedload(Station.operator),
-        joinedload(Station.evses).joinedload(EVSE.connectors)
-    )
-
-    # Geographic search using PostGIS
-    if lat is not None and lon is not None:
-        point = ST_SetSRID(ST_MakePoint(lon, lat), 4326)
-        radius_meters = radius_km * 1000
-        query = query.filter(ST_DWithin(Station.geom, point, radius_meters))
-
-    # Text-based location filters
-    if city:
-        query = query.filter(Station.city.ilike(f"%{city}%"))
-    if state:
-        query = query.filter(Station.state.ilike(f"%{state}%"))
-
-    # Operator filter
-    if operator_id:
-        query = query.filter(Station.operator_id == operator_id)
-
-    # Look up vehicle once (used for SQL filter + per-station compatibility info)
     vehicle = None
     if vehicle_id:
         vehicle = db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+        if not vehicle:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
 
-    # All connector-level filters are combined into a SINGLE join to avoid
-    # duplicate joins (which multiply rows or raise cartesian-product errors).
-    connector_conditions = []
-    if connector_type:
-        connector_conditions.append(
-            Connector.normalised_connector_type.ilike(f"%{connector_type}%")
-        )
-    if power_type:
-        connector_conditions.append(Connector.power_type.ilike(power_type))
-    if min_power_kw is not None:
-        connector_conditions.append(Connector.max_electric_power_kw >= min_power_kw)
-
-    if vehicle:
-        vehicle_conditions = build_vehicle_connector_conditions(vehicle)
-        if vehicle_conditions:
-            connector_conditions.append(or_(*vehicle_conditions))
-
-    if connector_conditions:
-        query = (
-            query.join(Station.evses)
-            .join(EVSE.connectors)
-            .filter(and_(*connector_conditions))
-            .distinct()
-        )
-
-    # Execute query
-    stations = query.offset(offset).limit(limit).all()
-
-    # Convert to response with compatibility info
-    results = []
-    for station in stations:
-        response = station_to_response(station, vehicle)
-        results.append(response)
-
-    return results
+    return search_stations(
+        db, lat, lon, radius_km, city, state, operator_id,
+        connector_type, power_type, min_power_kw, vehicle, limit, offset,
+    )
 
 
 def build_vehicle_connector_conditions(vehicle: Vehicle) -> list:
@@ -207,7 +237,7 @@ def check_vehicle_compatibility(vehicle: Vehicle, station: Station) -> tuple:
         for connector in evse.connectors:
             # AC compatibility check
             if vehicle.ac_connector and vehicle.ac_max_power_kw:
-                if connector.normalised_connector_type.upper() == vehicle.ac_connector.upper():
+                if (connector.normalised_connector_type or "").upper() == vehicle.ac_connector.upper():
                     if connector.power_type == "AC":
                         if connector.max_electric_power_kw and connector.max_electric_power_kw >= vehicle.ac_max_power_kw:
                             compatible_connectors.append(f"AC: {connector.normalised_connector_type} @ {connector.max_electric_power_kw}kW")
@@ -218,7 +248,7 @@ def check_vehicle_compatibility(vehicle: Vehicle, station: Station) -> tuple:
 
             # DC compatibility check
             if vehicle.dc_connector and vehicle.dc_max_power_kw:
-                if connector.normalised_connector_type.upper() == vehicle.dc_connector.upper():
+                if (connector.normalised_connector_type or "").upper() == vehicle.dc_connector.upper():
                     if connector.power_type == "DC":
                         if connector.max_electric_power_kw and connector.max_electric_power_kw >= vehicle.dc_max_power_kw:
                             compatible_connectors.append(f"DC: {connector.normalised_connector_type} @ {connector.max_electric_power_kw}kW")

@@ -9,7 +9,7 @@ The dataset typically includes multiple source feeds combined.
 
 import os
 import sys
-import requests
+import httpx
 import pandas as pd
 from datetime import datetime
 from io import StringIO
@@ -155,13 +155,13 @@ def ingest_community_csv(file_path: str = None, url: str = None):
             df = pd.read_csv(file_path)
         elif url:
             print(f"Downloading from URL: {url}")
-            response = requests.get(url, timeout=60)
+            response = httpx.get(url, timeout=60, follow_redirects=True)
             response.raise_for_status()
             df = pd.read_csv(StringIO(response.text))
         else:
             # Try default URL
             print(f"Downloading from default URL: {COMMUNITY_DATA_URL}")
-            response = requests.get(COMMUNITY_DATA_URL, timeout=60)
+            response = httpx.get(COMMUNITY_DATA_URL, timeout=60, follow_redirects=True)
             response.raise_for_status()
             df = pd.read_csv(StringIO(response.text))
 
@@ -293,7 +293,7 @@ def ingest_community_csv(file_path: str = None, url: str = None):
                 if not station.evses:
                     evse = EVSE(
                         station=station,
-                        operator_evse_id=f"{station.id}_EVSE1",
+                        operator_evse_id=f"{source_record_id}_EVSE1",
                         max_power_kw=power_kw,
                         status="UNKNOWN"
                     )
@@ -302,6 +302,9 @@ def ingest_community_csv(file_path: str = None, url: str = None):
                 else:
                     evse = station.evses[0]
                     evse.max_power_kw = power_kw
+                    # Replace connectors so re-running the ingest doesn't duplicate them
+                    evse.connectors.clear()
+                    db.flush()
 
                 # Create connectors
                 for i in range(connector_count):
@@ -315,10 +318,11 @@ def ingest_community_csv(file_path: str = None, url: str = None):
                     )
                     db.add(connector)
 
-                # Commit every 100 stations
-                if (stats['stations_created'] + stats['stations_updated']) % 100 == 0:
-                    db.commit()
-                    print(f"Processed {stats['stations_created'] + stats['stations_updated']} stations...")
+                # Commit per row so a failing row's rollback can't discard earlier rows
+                db.commit()
+                processed = stats['stations_created'] + stats['stations_updated']
+                if processed % 100 == 0:
+                    print(f"Processed {processed} stations...")
 
             except Exception as e:
                 stats['errors'] += 1

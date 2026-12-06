@@ -48,8 +48,8 @@ export interface Station {
   verified_at?: string;
   data_quality_status: string;
   evses: EVSE[];
-  is_compatible?: boolean;
-  compatibility_reason?: string;
+  is_compatible?: boolean | null;
+  compatibility_reason?: string | null;
 }
 
 export interface Vehicle {

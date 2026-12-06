@@ -71,7 +71,7 @@ function StationCard({ station }: { station: Station }) {
   const acConnectors = connectors.filter(c => c.power_type === 'AC');
   const maxPower = Math.max(...connectors.map(c => c.max_electric_power_kw || 0), 0);
 
-  const hasCompatibilityInfo = station.is_compatible !== undefined;
+  const hasCompatibilityInfo = station.is_compatible != null;
   const isCompatible = station.is_compatible === true;
 
   const getStatusColor = (status: string) => {
@@ -85,7 +85,7 @@ function StationCard({ station }: { station: Station }) {
   };
 
   const getStatusLabel = (status: string) => {
-    return status.replace('_', ' ');
+    return status.replace(/_/g, ' ');
   };
 
   return (
@@ -140,7 +140,7 @@ function StationCard({ station }: { station: Station }) {
             {acConnectors.length > 2 && (
               <span className="px-2 py-0.5 text-xs bg-blue-50 text-blue-700 rounded">
                 +{acConnectors.length - 2} more AC
-              </span)
+              </span>
             )}
           </div>
 

@@ -5,7 +5,7 @@ import maplibregl from 'maplibre-gl';
 import StationList from '@/components/StationList';
 import FilterPanel from '@/components/FilterPanel';
 import VehicleSelector from '@/components/VehicleSelector';
-import { Station, EVSE, Connector, Operator } from '@/types/api';
+import { Station, Operator, Vehicle } from '@/types/api';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 
@@ -20,6 +20,8 @@ export default function Home() {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
+  const stationsRef = useRef<Station[]>([]);
+  const mapLoadedRef = useRef(false);
 
   const [stations, setStations] = useState<Station[]>([]);
   const [loading, setLoading] = useState(false);
@@ -33,7 +35,7 @@ export default function Home() {
     operatorId: '',
   });
   const [operators, setOperators] = useState<Operator[]>([]);
-  const [vehicles, setVehicles] = useState<Array<{id: number; manufacturer: string; model: string; variant?: string}>>([]);
+  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
 
   // Initialize map
   useEffect(() => {
@@ -58,6 +60,7 @@ export default function Home() {
     );
 
     map.on('load', () => {
+      mapLoadedRef.current = true;
       // Add station layers
       map.addSource('stations', {
         type: 'geojson',
@@ -138,7 +141,7 @@ export default function Home() {
         const feature = e.features?.[0];
         if (!feature) return;
 
-        const station = stations.find(s => s.id === feature.properties.id);
+        const station = stationsRef.current.find(s => s.id === feature.properties?.id);
         if (station && popupRef.current) {
           popupRef.current.remove();
         }
@@ -155,14 +158,15 @@ export default function Home() {
         const features = map.queryRenderedFeatures(e.point, { layers: ['clusters'] });
         if (!features.length) return;
         const clusterId = features[0].properties?.cluster_id;
-        map.getSource('stations').getClusterExpansionZoom(clusterId, (err, zoom) => {
-          if (err) return;
-          map.easeTo({
-            center: features[0].geometry.coordinates,
-            zoom: (zoom as number) + 1,
-          });
-        });
+        const source = map.getSource('stations') as maplibregl.GeoJSONSource;
+        const center = (features[0].geometry as GeoJSON.Point).coordinates as [number, number];
+        source.getClusterExpansionZoom(clusterId).then((zoom) => {
+          map.easeTo({ center, zoom: zoom + 1 });
+        }).catch(() => {});
       });
+
+      // Render any stations that arrived before the map finished loading
+      updateMapMarkers(stationsRef.current);
     });
 
     mapRef.current = map;
@@ -200,9 +204,9 @@ export default function Home() {
       const centerLat = (mapBounds.north + mapBounds.south) / 2;
       const centerLon = (mapBounds.east + mapBounds.west) / 2;
       const radiusKm = Math.max(
-        haversineDistance(mapBounds.north, centerLat, mapBounds.south, centerLat),
+        haversineDistance(mapBounds.north, centerLon, mapBounds.south, centerLon),
         haversineDistance(centerLat, mapBounds.west, centerLat, mapBounds.east)
-      );
+      ) / 2;
 
       const params = new URLSearchParams({
         lat: centerLat.toString(),
@@ -221,6 +225,7 @@ export default function Home() {
       if (!response.ok) throw new Error('Failed to fetch stations');
 
       const data = await response.json();
+      stationsRef.current = data;
       setStations(data);
       updateMapMarkers(data);
     } catch (err) {
@@ -260,7 +265,8 @@ export default function Home() {
   }, [fetchStations]);
 
   const updateMapMarkers = (stationsData: Station[]) => {
-    if (!mapRef.current) return;
+    const source = mapRef.current?.getSource('stations') as maplibregl.GeoJSONSource | undefined;
+    if (!mapLoadedRef.current || !source) return;
 
     const features = stationsData.map(station => {
       const connectorCategories = new Set<string>();
@@ -301,7 +307,7 @@ export default function Home() {
       };
     });
 
-    mapRef.current.getSource('stations').setData({
+    source.setData({
       type: 'FeatureCollection',
       features,
     });
@@ -324,31 +330,31 @@ export default function Home() {
     return `
       <div class="p-3 min-w-[280px] max-w-[350px]">
         <div class="flex items-start justify-between mb-2">
-          <h3 class="font-semibold text-gray-900 text-lg">${station.name}</h3>
+          <h3 class="font-semibold text-gray-900 text-lg">${escapeHtml(station.name)}</h3>
           <span class="px-2 py-0.5 text-xs rounded-full ${
             station.data_quality_status === 'LIVE_VERIFIED' ? 'bg-green-100 text-green-800' :
             station.data_quality_status === 'STALE_DATA' ? 'bg-orange-100 text-orange-800' :
             'bg-gray-100 text-gray-700'
           }">
-            ${station.data_quality_status.replace('_', ' ')}
+            ${escapeHtml(station.data_quality_status.replace(/_/g, ' '))}
           </span>
         </div>
 
         ${station.operator ? `
           <p class="text-sm text-gray-600 mb-1">
-            <span class="font-medium">Operator:</span> ${station.operator.name}
+            <span class="font-medium">Operator:</span> ${escapeHtml(station.operator.name)}
           </p>
         ` : ''}
 
         ${station.address ? `
           <p class="text-sm text-gray-600 mb-1">
-            <span class="font-medium">Address:</span> ${station.address}
+            <span class="font-medium">Address:</span> ${escapeHtml(station.address)}
           </p>
         ` : ''}
 
         ${station.city || station.state ? `
           <p class="text-sm text-gray-600 mb-2">
-            ${station.city || ''} ${station.city && station.state ? ', ' : ''} ${station.state || ''}
+            ${escapeHtml(station.city || '')}${station.city && station.state ? ', ' : ''}${escapeHtml(station.state || '')}
           </p>
         ` : ''}
 
@@ -360,7 +366,7 @@ export default function Home() {
               <div class="flex flex-wrap gap-1 mt-0.5">
                 ${dcConnectors.map(c => `
                   <span class="px-2 py-0.5 text-xs bg-red-50 text-red-700 rounded">
-                    ${c.normalised_connector_type} ${c.max_electric_power_kw ? `@ ${c.max_electric_power_kw}kW` : ''}
+                    ${escapeHtml(c.normalised_connector_type)} ${c.max_electric_power_kw ? `@ ${c.max_electric_power_kw}kW` : ''}
                   </span>
                 `).join('')}
               </div>
@@ -372,7 +378,7 @@ export default function Home() {
               <div class="flex flex-wrap gap-1 mt-0.5">
                 ${acConnectors.map(c => `
                   <span class="px-2 py-0.5 text-xs bg-blue-50 text-blue-700 rounded">
-                    ${c.normalised_connector_type} ${c.max_electric_power_kw ? `@ ${c.max_electric_power_kw}kW` : ''}
+                    ${escapeHtml(c.normalised_connector_type)} ${c.max_electric_power_kw ? `@ ${c.max_electric_power_kw}kW` : ''}
                   </span>
                 `).join('')}
               </div>
@@ -502,6 +508,15 @@ export default function Home() {
       </div>
     </div>
   );
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 // Haversine distance helper

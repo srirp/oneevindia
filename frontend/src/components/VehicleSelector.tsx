@@ -1,7 +1,9 @@
 'use client';
 
+import { Vehicle } from '@/types/api';
+
 interface VehicleSelectorProps {
-  vehicles: Array<{ id: number; manufacturer: string; model: string; variant?: string }>;
+  vehicles: Vehicle[];
   selectedVehicleId: number | null;
   onSelect: (vehicleId: number | null) => void;
 }
